@@ -1,5 +1,7 @@
 package com.example.buzzword
 
+import com.example.buzzword.vibration.Decoder
+import com.example.buzzword.vibration.Encoder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

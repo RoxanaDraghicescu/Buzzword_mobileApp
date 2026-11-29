@@ -1,4 +1,4 @@
-package com.example.buzzword
+package com.example.buzzword.vibration
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

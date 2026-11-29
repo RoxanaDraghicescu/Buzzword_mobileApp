@@ -1,4 +1,4 @@
-package com.example.buzzword
+package com.example.buzzword.vibration
 
 import android.annotation.SuppressLint
 import android.content.Context

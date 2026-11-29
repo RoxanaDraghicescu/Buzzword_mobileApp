@@ -19,6 +19,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.buzzword.ui.theme.BuzzwordTheme
+import com.example.buzzword.vibration.AccelerometerSample
+import com.example.buzzword.vibration.Decoder
+import com.example.buzzword.vibration.Encoder
+import com.example.buzzword.vibration.SensorHub
+import com.example.buzzword.vibration.VibrationMotor
 import java.io.File
 
 // test screen: record the accelerometer, buzz a pattern, save a CSV

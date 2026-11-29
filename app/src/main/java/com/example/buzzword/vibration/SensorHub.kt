@@ -1,4 +1,4 @@
-package com.example.buzzword
+package com.example.buzzword.vibration
 
 import android.content.Context
 import android.hardware.Sensor

@@ -1,4 +1,4 @@
-package com.example.buzzword
+package com.example.buzzword.vibration
 
 // Receiver (class diagram): buzz strength -> bits.
 class Decoder(private val bitLengthMillis: Long = BIT_LENGTH_MILLIS) {

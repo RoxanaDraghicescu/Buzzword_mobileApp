@@ -1,4 +1,4 @@
-package com.example.buzzword
+package com.example.buzzword.vibration
 
 // Sender side (class diagram): text -> frame bits.
 class Encoder {

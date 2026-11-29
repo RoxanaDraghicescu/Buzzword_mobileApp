@@ -1,6 +1,8 @@
 package com.example.buzzword
 
 import androidx.lifecycle.ViewModel
+import com.example.buzzword.vibration.Decoder
+import com.example.buzzword.vibration.Encoder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
