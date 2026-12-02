@@ -2,6 +2,7 @@ package com.example.buzzword.vibration
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DecoderTest {
@@ -40,6 +41,54 @@ class DecoderTest {
     fun anyOtherStart_givesNull() {
         val sent = "11110000" + data
         assertNull(Decoder().decode(recording(sent, 1200), data.length))
+    }
+
+    // Whole message: header, text and CRC (120 bits = 24 s, so the fake recording is longer)
+    @Test
+    fun readsAWholeMessage() {
+        val frame = Encoder().encode("HELLO", from = 1, to = 2)
+        val message = Decoder().decodeMessage(recording(frame, 1200, 30000))
+        assertEquals(ReceivedMessage(from = 1, to = 2, text = "HELLO", isIntact = true, fixedErrors = 0), message)
+    }
+
+    // One wrong bit in the text: Hamming fixes it and the CRC still says intact
+    @Test
+    fun fixesOneWrongBitInAMessage() {
+        val frame = Encoder().encode("HELLO", from = 1, to = 2)
+        val wrong = if (frame[60] == '1') '0' else '1'
+        val damaged = frame.substring(0, 60) + wrong + frame.substring(61)
+        val message = Decoder().decodeMessage(recording(damaged, 1200, 30000))
+        assertEquals("HELLO", message?.text)
+        assertTrue(message!!.isIntact)
+        assertEquals(1, message.fixedErrors)
+    }
+
+    // Real recordings: the first pulses are 4x louder than the rest (levels from a real S25 recording)
+    @Test
+    fun readsAMessageWhoseStartIsMuchLouder() {
+        val frame = Encoder().encode("HELLO", from = 1, to = 2)
+        val loudStart = listOf(0.211, 0.057, 0.134, 0.036, 0.087, 0.044, 0.026, 0.011)   // for 1 0 1 0 1 1 0 0
+        val levels = frame.mapIndexed { i, bit -> if (i < 8) loudStart[i] else if (bit == '1') 0.05 else 0.012 }
+        val samples = (0L..30000L step 10).map { t ->
+            val index = (t - 2400) / ms
+            val level = if (t >= 2400 && index < levels.size) levels[index.toInt()] else 0.0
+            AccelerometerSample(t * 1_000_000, 0f, 0f, 0f, level.toFloat())
+        }
+        val message = Decoder().decodeMessage(samples)
+        assertEquals("HELLO", message?.text)
+        assertTrue(message!!.isIntact)
+    }
+
+    // Pressing Start bumps the phone before the message: it must not be taken for the start
+    @Test
+    fun aBumpBeforeTheMessageIsSkipped() {
+        val frame = Encoder().encode("HELLO", from = 1, to = 2)
+        val samples = recording(frame, 2400, 30000).map {
+            if (it.timeNanos < 150_000_000L) it.copy(buzzStrength = 0.2f) else it
+        }
+        val message = Decoder().decodeMessage(samples)
+        assertEquals("HELLO", message?.text)
+        assertTrue(message!!.isIntact)
     }
 
     // A weak sender: the buzz is only about 3x the noise, like the S25 felt by the J330F
