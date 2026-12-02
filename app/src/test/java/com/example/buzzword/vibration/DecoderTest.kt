@@ -48,7 +48,20 @@ class DecoderTest {
     fun readsAWholeMessage() {
         val frame = Encoder().encode("HELLO", from = 1, to = 2)
         val message = Decoder().decodeMessage(recording(frame, 1200, 30000))
-        assertEquals(ReceivedMessage(from = 1, to = 2, text = "HELLO", isIntact = true, fixedErrors = 0), message)
+        assertEquals(
+            ReceivedMessage(type = Encoder.TYPE_DATA, from = 1, to = 2, text = "HELLO", isIntact = true, fixedErrors = 0),
+            message
+        )
+    }
+
+    // A confirmation (ACK) has its own type, so the table can tell it from a message
+    @Test
+    fun readsTheFrameType() {
+        val ack = Encoder().encode("", from = 2, to = 1, type = 2)
+        val message = Decoder().decodeMessage(recording(ack, 1200, 30000))
+        assertEquals(2, message?.type)
+        assertEquals(2, message?.from)
+        assertEquals(1, message?.to)
     }
 
     // One wrong bit in the text: Hamming fixes it and the CRC still says intact

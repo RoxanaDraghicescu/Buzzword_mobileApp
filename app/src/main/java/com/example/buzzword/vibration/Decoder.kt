@@ -8,7 +8,14 @@ import kotlin.math.ln
 import kotlin.math.max
 
 // What the receiver got
-data class ReceivedMessage(val from: Int, val to: Int, val text: String, val isIntact: Boolean, val fixedErrors: Int)
+data class ReceivedMessage(
+    val type: Int,   // Encoder.TYPE_DATA, 2 = ACK, ...
+    val from: Int,
+    val to: Int,
+    val text: String,
+    val isIntact: Boolean,
+    val fixedErrors: Int,
+)
 
 // Receiver (class diagram): buzz strength -> bits.
 class Decoder(private val bitLengthMillis: Long = BIT_LENGTH_MILLIS) {
@@ -121,6 +128,7 @@ class Decoder(private val bitLengthMillis: Long = BIT_LENGTH_MILLIS) {
         fixedErrors += hamming.fixedErrors
         // 3) CRC over header + body says if it's intact
         return ReceivedMessage(
+            type = header.substring(0, 3).toInt(2),
             from = header.substring(3, 7).toInt(2),
             to = header.substring(7, 11).toInt(2),
             text = Encoder.bitsToText(body.dropLast(16)),
