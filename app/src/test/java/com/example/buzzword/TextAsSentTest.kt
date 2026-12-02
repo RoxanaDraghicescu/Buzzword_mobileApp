@@ -18,7 +18,7 @@ class TextAsSentTest {
     @Test
     fun unknownCharactersBecomeQuestionMarks() {
         assertEquals("M?R", ChatViewModel.textAsSent("măr"))
-        assertEquals(setOf('Ă'), ChatViewModel.unsupportedCharacters("măr"))
+        assertEquals(listOf('Ă'), ChatViewModel.unsupportedCharacters("măr"))
     }
 
     @Test

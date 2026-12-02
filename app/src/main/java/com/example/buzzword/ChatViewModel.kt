@@ -90,7 +90,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_ME = "my_phone_id"
 
         /** true = test on one phone / emulator. Set to false for the real two-phone demo. */
-        const val USE_SIMULATED_TABLE = true
+        const val USE_SIMULATED_TABLE = false
 
         /** Letters Person 1's Encoder can't send (they arrive as '?'), e.g. "ă". */
         fun unsupportedCharacters(text: String): List<Char> =
@@ -100,12 +100,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         fun textAsSent(text: String): String =
             text.uppercase().map { if (it in Encoder.ALPHABET) it else '?' }.joinToString("")
 
-        /** How long the message buzzes: start pattern + header + 6 bits per letter. */
-        fun sendMillis(text: String): Long {
-            val letters = text.length.coerceIn(1, 32)
-            val bits = Decoder.START_PATTERN.length + Encoder.HEADER_BITS + 6 * letters
-            return bits * Decoder.BIT_LENGTH_MILLIS
-        }
+        /** How long the message buzzes: every bit of the real frame (error correction included) takes BIT_LENGTH_MILLIS. */
+        fun sendMillis(text: String): Long =
+            Encoder().encode(text, from = 0, to = 0).length * Decoder.BIT_LENGTH_MILLIS
     }
 }
 
