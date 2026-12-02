@@ -36,6 +36,8 @@ class CaptureActivity : ComponentActivity() {
     private lateinit var vibrationMotor: VibrationMotor
     private val testMessage = "HELLO"   // default test: seat 1 -> seat 2
     private val testPattern = Encoder().encode(testMessage, from = 1, to = 2)
+    private var tries = 0     // messages received
+    private var correct = 0   // messages received right
     private var bitLengthMillis by mutableStateOf(Decoder.BIT_LENGTH_MILLIS)
     private var isRecording by mutableStateOf(false)
     private var statusText by mutableStateOf("Phone on the table, then Start.")
@@ -123,18 +125,14 @@ class CaptureActivity : ComponentActivity() {
                 decodeRecording()
     }
 
-    // Decode the message in this recording
+    // Decode the message and count how many arrived right
     private fun decodeRecording(): String {
-        val decoder = Decoder(bitLengthMillis)
-        // 1) Header first, to learn how many letters follow
-        val header = decoder.decode(samples, Encoder.HEADER_BITS)?.drop(8) ?: return "No message found."
-        val from = header.substring(3, 7).toInt(2)
-        val to = header.substring(7, 11).toInt(2)
-        val letterCount = header.substring(11, 16).toInt(2) + 1
-        // 2) Whole frame, then the text after the header
-        val frame = decoder.decode(samples, Encoder.HEADER_BITS + 6 * letterCount) ?: return "No message found."
-        val text = Encoder.bitsToText(frame.drop(8 + Encoder.HEADER_BITS))
-        return "Received from seat $from to seat $to: \"$text\""
+        val message = Decoder(bitLengthMillis).decodeMessage(samples) ?: return "No message found."
+        tries++
+        if (message.isIntact && message.text == testMessage.uppercase()) correct++
+        val crcResult = if (message.isIntact) "CRC OK" else "CRC FAILED -> resend"
+        return "Received from seat ${message.from} to seat ${message.to}: \"${message.text}\"\n" +
+            "$crcResult, ${message.fixedErrors} bits fixed\nCorrect: $correct of $tries"
     }
 
     // stop recording when the app leaves the screen
