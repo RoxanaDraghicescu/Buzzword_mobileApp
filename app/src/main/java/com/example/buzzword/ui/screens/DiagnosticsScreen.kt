@@ -37,7 +37,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.buzzword.DiagnosticsViewModel
 import java.util.Locale
 
-/** Diagnostics screen ("View diagnostics" use case): a live graph of the accelerometer. */
+/** The graph never zooms in further than this, so plain noise (~0.006) stays small. */
+private const val MIN_GRAPH_TOP = 0.02f
+
+/** Diagnostics screen ("View diagnostics" use case): a live graph of the buzz strength. */
 @Composable
 fun DiagnosticsScreen(
     viewModel: DiagnosticsViewModel = viewModel(factory = DiagnosticsViewModel.Factory),
@@ -58,10 +61,11 @@ fun DiagnosticsScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Column {
-            Text("Accelerometer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("Buzz strength", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(4.dp))
             Text(
-                "How strongly this phone shakes, without gravity. Put another phone next to it on the table and make it buzz.",
+                "What the decoder reads: the accelerometer with gravity and slow movement removed. " +
+                        "Put another phone next to this one on the table and make it buzz.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -77,8 +81,8 @@ fun DiagnosticsScreen(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatTile("Now", "%.2f".format(Locale.US, state.current), "m/s²", Modifier.weight(1f))
-            StatTile("Peak", "%.2f".format(Locale.US, state.peak), "m/s²", Modifier.weight(1f))
+            StatTile("Now", "%.3f".format(Locale.US, state.current), "m/s²", Modifier.weight(1f))
+            StatTile("Peak", "%.3f".format(Locale.US, state.peak), "m/s²", Modifier.weight(1f))
             StatTile("Rate", "${state.sampleRate}", "Hz", Modifier.weight(1f))
         }
 
@@ -90,7 +94,7 @@ fun DiagnosticsScreen(
 
 /** Draws the last values as a line: newest on the right, older ones move to the left. */
 @Composable
-private fun SignalGraph(samples: List<Float>, modifier: Modifier = Modifier) {
+fun SignalGraph(samples: List<Float>, modifier: Modifier = Modifier) {
     val lineColor = MaterialTheme.colorScheme.primary
     val gridColor = MaterialTheme.colorScheme.outlineVariant
 
@@ -101,9 +105,7 @@ private fun SignalGraph(samples: List<Float>, modifier: Modifier = Modifier) {
         }
         if (samples.size < 2) return@Canvas
 
-        // The top of the graph is the biggest value, but at least 0.1 so that noise stays small
-        // (Person 1's Decoder treats anything under 0.05 as "no buzz").
-        val top = maxOf(samples.max(), 0.1f)
+        val top = maxOf(samples.max(), MIN_GRAPH_TOP)
         val stepX = size.width / (DiagnosticsViewModel.MAX_SAMPLES - 1)
         val path = Path()
         samples.forEachIndexed { i, value ->

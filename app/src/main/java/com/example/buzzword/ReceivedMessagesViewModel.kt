@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** Holds the history of received messages for the Receive screen. */
+/** Holds the history of received messages for the Receive screen. New ones are saved by TableManager. */
 class ReceivedMessagesViewModel(private val dao: ReceivedMessageDao) : ViewModel() {
 
     val history: StateFlow<List<ReceivedMessage>> = dao.getAll()
@@ -21,21 +21,6 @@ class ReceivedMessagesViewModel(private val dao: ReceivedMessageDao) : ViewModel
 
     fun delete(message: ReceivedMessage) {
         viewModelScope.launch { dao.delete(message) }
-    }
-
-    /**
-     * TEST ONLY, until TableManager is connected to Person 1's Decoder: adds a fake received message.
-     * Later, TableManager.onFrameReceived() calls dao.add() with the real message.
-     */
-    fun simulateReceived() {
-        val (sender, text) = listOf(
-            // Capitals only, like the real Decoder gives them (Encoder.ALPHABET).
-            "Ana" to "WIFI: TABLE42",
-            "Bob" to "SEE YOU AT 8",
-            "Cris" to "PASS THE SALT",
-            "Dana" to "DOOR CODE 4471",
-        ).random()
-        viewModelScope.launch { dao.add(ReceivedMessage(sender = sender, text = text)) }
     }
 
     companion object {

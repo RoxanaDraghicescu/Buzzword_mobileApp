@@ -20,11 +20,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.Warning
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -47,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -54,13 +59,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.buzzword.ChatViewModel
-import com.example.buzzword.Phone
 import com.example.buzzword.SavedMessagesViewModel
 import com.example.buzzword.data.SavedMessage
+import com.example.buzzword.table.TableManager
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-/** Write screen: "Type message and pick recipient" from the activity diagram. */
+/** Write screen: type or pick a message, choose who it's for, send it. */
 @Composable
 fun WriteScreen(
     chatViewModel: ChatViewModel,
@@ -68,11 +73,14 @@ fun WriteScreen(
 ) {
     val phones by chatViewModel.phones.collectAsStateWithLifecycle()
     val saved by savedViewModel.savedMessages.collectAsStateWithLifecycle()
+    val sendState by chatViewModel.sendState.collectAsStateWithLifecycle()
 
     var text by rememberSaveable { mutableStateOf("") }
     var recipientId by rememberSaveable { mutableStateOf<Int?>(null) }
     var showPicker by rememberSaveable { mutableStateOf(false) }
     val recipient = phones.find { it.id == recipientId }
+    val sending = sendState is TableManager.SendState.Sending
+    val canSend = text.isNotBlank() && recipient != null && !sending
     val max = SavedMessagesViewModel.MAX_TEXT_LENGTH
 
     Column(
@@ -83,6 +91,7 @@ fun WriteScreen(
         OutlinedTextField(
             value = text,
             onValueChange = { if (it.length <= max) text = it },
+            enabled = !sending,
             placeholder = { Text("Type up to $max characters") },
             textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
             minLines = 2,
@@ -109,7 +118,7 @@ fun WriteScreen(
         }
         OutlinedButton(
             onClick = { showPicker = true },
-            enabled = saved.isNotEmpty(),
+            enabled = saved.isNotEmpty() && !sending,
             shape = MaterialTheme.shapes.medium,
         ) {
             Icon(Icons.Outlined.Star, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -125,6 +134,7 @@ fun WriteScreen(
                 FilterChip(
                     selected = selected,
                     onClick = { recipientId = phone.id },
+                    enabled = !sending,
                     label = { Text(phone.name) },
                     leadingIcon = if (selected) {
                         { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
@@ -132,14 +142,54 @@ fun WriteScreen(
                 )
             }
         }
+
         Text(
             "Demo phones until the table can list real ones (week 6).",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
+        // Person 1's Encoder sends capitals only, so show what the other phone will read.
+        if (text.isNotBlank()) {
+            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text(
+                        "Arrives as",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "\"${ChatViewModel.textAsSent(text)}\"",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Text(
+                        "Buzzes for about ${"%.1f".format(Locale.US, ChatViewModel.sendMillis(text) / 1000.0)} s",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
         Spacer(Modifier.height(8.dp))
-        ReadyCard(text, recipient)
+        Button(
+            onClick = { recipient?.let { chatViewModel.send(text, it) } },
+            enabled = canSend,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+        ) {
+            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Send")
+        }
+        Text(
+            "Flip to send comes in week 4.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        SendStatusCard(sendState)
     }
 
     if (showPicker) {
@@ -161,53 +211,61 @@ private fun SectionLabel(text: String) {
     )
 }
 
-/** Shows whether the message is ready: text written and a recipient chosen. */
+/** "Sending… / Delivered to Ana / Not delivered" (activity diagram: Show "Delivered", Ask to resend). */
 @Composable
-private fun ReadyCard(text: String, recipient: Phone?) {
-    val ready = text.isNotBlank() && recipient != null
-    if (!ready) {
-        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
-            Text(
-                "Write a message and choose who it's for.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-            )
-        }
-        return
+private fun SendStatusCard(state: TableManager.SendState) {
+    val colors = MaterialTheme.colorScheme
+    when (state) {
+        TableManager.SendState.Idle -> Unit
+        is TableManager.SendState.Sending -> StatusCard(
+            container = colors.secondaryContainer,
+            content = colors.onSecondaryContainer,
+            title = "Sending to ${state.to.name}…",
+            subtitle = if (state.attempt == 1) "Buzzing the message through the table"
+            else "No answer, trying again (attempt ${state.attempt} of ${TableManager.MAX_ATTEMPTS})",
+            showProgress = true,
+        )
+        is TableManager.SendState.Delivered -> StatusCard(
+            container = colors.primaryContainer,
+            content = colors.onPrimaryContainer,
+            title = "Delivered to ${state.to.name}",
+            subtitle = "Their phone buzzed back to confirm.",
+            icon = Icons.Filled.CheckCircle,
+        )
+        is TableManager.SendState.NotDelivered -> StatusCard(
+            container = colors.errorContainer,
+            content = colors.onErrorContainer,
+            title = "Not delivered",
+            subtitle = "${state.to.name} didn't confirm after ${TableManager.MAX_ATTEMPTS} tries.",
+            icon = Icons.Outlined.Warning,
+        )
     }
+}
+
+@Composable
+private fun StatusCard(
+    container: Color,
+    content: Color,
+    title: String,
+    subtitle: String,
+    icon: ImageVector? = null,
+    showProgress: Boolean = false,
+) {
     Card(
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        colors = CardDefaults.cardColors(containerColor = container, contentColor = content),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.Phone, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            if (showProgress) {
+                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp, color = content)
+            } else if (icon != null) {
+                Icon(icon, contentDescription = null)
+            }
             Spacer(Modifier.width(16.dp))
             Column {
-                Text(
-                    "Ready to send to ${recipient!!.name}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-                // Person 1's Encoder sends capitals only, so show what the other phone will read.
-                Text(
-                    "\"${ChatViewModel.textAsSent(text)}\"",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-                Text(
-                    "Buzzes for about ${"%.1f".format(Locale.US, ChatViewModel.sendMillis(text) / 1000.0)} s",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-                Text(
-                    "Flip the phone face-down to send · coming in week 4",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall)
             }
         }
     }

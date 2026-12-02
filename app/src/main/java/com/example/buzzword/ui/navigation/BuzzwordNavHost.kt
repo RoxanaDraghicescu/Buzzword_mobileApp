@@ -1,6 +1,5 @@
 package com.example.buzzword.ui.navigation
 
-import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -19,7 +18,6 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -38,7 +36,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -46,7 +43,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.example.buzzword.CaptureActivity
 import com.example.buzzword.ChatViewModel
 import com.example.buzzword.ui.screens.DiagnosticsScreen
 import com.example.buzzword.ui.screens.ReceiveScreen
@@ -83,7 +79,6 @@ fun BuzzwordNavHost(chatViewModel: ChatViewModel) {
     val onDiagnostics = currentRoute == DIAGNOSTICS_ROUTE
     val currentScreen = Screen.entries.find { it.route == currentRoute } ?: Screen.Table
     val colors = MaterialTheme.colorScheme
-    val context = LocalContext.current
 
     Scaffold(
         containerColor = colors.background,
@@ -94,12 +89,6 @@ fun BuzzwordNavHost(chatViewModel: ChatViewModel) {
                         onDiagnostics -> Text("Diagnostics", fontWeight = FontWeight.SemiBold)
                         currentScreen == Screen.Table -> BrandTitle()
                         else -> Text(currentScreen.title, fontWeight = FontWeight.SemiBold)
-                    }
-                },
-                actions = {
-                    // Person 1's lab tool: record the accelerometer while buzzing
-                    IconButton(onClick = { context.startActivity(Intent(context, CaptureActivity::class.java)) }) {
-                        Icon(Icons.Outlined.Phone, contentDescription = "Open capture tool")
                     }
                 },
                 navigationIcon = {
@@ -159,9 +148,9 @@ fun BuzzwordNavHost(chatViewModel: ChatViewModel) {
             composable(Screen.Table.route) { TableScreen() }
             composable(Screen.Saved.route) { SavedMessagesScreen() }
             composable(Screen.Write.route) { WriteScreen(chatViewModel) }
-            composable(Screen.Receive.route) { ReceiveScreen() }
+            composable(Screen.Receive.route) { ReceiveScreen(chatViewModel) }
             composable(Screen.Settings.route) {
-                SettingsScreen(onOpenDiagnostics = { navController.navigate(DIAGNOSTICS_ROUTE) })
+                SettingsScreen(chatViewModel, onOpenDiagnostics = { navController.navigate(DIAGNOSTICS_ROUTE) })
             }
             composable(DIAGNOSTICS_ROUTE) { DiagnosticsScreen() }
         }

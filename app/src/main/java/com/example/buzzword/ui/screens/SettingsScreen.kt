@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package com.example.buzzword.ui.screens
 
 import androidx.compose.foundation.BorderStroke
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,25 +21,35 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.buzzword.ChatViewModel
+import com.example.buzzword.Phone
 
 @Composable
-fun SettingsScreen(onOpenDiagnostics: () -> Unit) {
+fun SettingsScreen(chatViewModel: ChatViewModel, onOpenDiagnostics: () -> Unit) {
+    val me by chatViewModel.me.collectAsStateWithLifecycle()
+
     Column(
         Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        ThisPhoneCard(me = me, all = chatViewModel.allPhones, onSelect = chatViewModel::setMe)
         SettingsRow(
             icon = Icons.Outlined.Info,
             title = "Diagnostics",
@@ -49,6 +62,43 @@ fun SettingsScreen(onOpenDiagnostics: () -> Unit) {
             subtitle = "Off, Repetition ×3, Hamming · coming in week 5",
             onClick = null,
         )
+    }
+}
+
+/** Which phone this is. Two phones on the same table must have different names. */
+@Composable
+private fun ThisPhoneCard(me: Phone, all: List<Phone>, onSelect: (Phone) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerLowest),
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RoundIcon(Icons.Outlined.Phone)
+                Spacer(Modifier.width(16.dp))
+                Column {
+                    Text("This phone", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Each phone on the table needs a different name.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                all.forEach { phone ->
+                    FilterChip(
+                        selected = phone.id == me.id,
+                        onClick = { onSelect(phone) },
+                        label = { Text(phone.name) },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -66,12 +116,7 @@ private fun SettingsRow(icon: ImageVector, title: String, subtitle: String, onCl
             .clickable(enabled = onClick != null) { onClick?.invoke() },
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(40.dp).background(colors.primaryContainer, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, contentDescription = null, tint = colors.onPrimaryContainer, modifier = Modifier.size(22.dp))
-            }
+            RoundIcon(icon)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -81,5 +126,15 @@ private fun SettingsRow(icon: ImageVector, title: String, subtitle: String, onCl
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.onSurfaceVariant)
             }
         }
+    }
+}
+
+@Composable
+private fun RoundIcon(icon: ImageVector) {
+    Box(
+        Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(22.dp))
     }
 }
