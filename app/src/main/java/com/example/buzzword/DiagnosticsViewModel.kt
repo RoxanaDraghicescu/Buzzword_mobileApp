@@ -19,21 +19,19 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 
 /**
- * Gives the buzz strength from Person 1's SensorHub as a Flow, so the graph shows exactly
- * what her Decoder reads (gravity removed with her high-pass filter). Silence ≈ 0, a buzz = a spike.
- * SensorHub only has a callback (onSample), so callbackFlow turns it into a Flow.
+ * Buzz strength from Person 1's SensorHub (the same filtered signal her Decoder reads), as a Flow.
+ * callbackFlow turns SensorHub's callback (onSample) into a stream of values.
  */
-fun sensorHubFlow(context: Context): Flow<Float> = callbackFlow {
-    // SensorHub does nothing if there is no accelerometer, so we check first and end the flow.
+fun buzzStrengthFlow(context: Context): Flow<Float> = callbackFlow {
     val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-    if (sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) == null) {
+    if (sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) == null) { // no accelerometer
         close()
         return@callbackFlow
     }
-    val sensorHub = SensorHub(context)
-    sensorHub.onSample = { sample -> trySend(sample.buzzStrength) }
-    sensorHub.start()
-    awaitClose { sensorHub.stop() } // stop reading when nobody listens
+    val hub = SensorHub(context)
+    hub.onSample = { sample -> trySend(sample.buzzStrength) }
+    hub.start()
+    awaitClose { hub.stop() } // stop reading when nobody listens
 }
 
 /** Collects the sensor values and gives the screen a snapshot ~30 times a second. */
@@ -102,7 +100,7 @@ class DiagnosticsViewModel(samples: Flow<Float>) : ViewModel() {
         val Factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                DiagnosticsViewModel(sensorHubFlow(app))
+                DiagnosticsViewModel(buzzStrengthFlow(app))
             }
         }
     }
