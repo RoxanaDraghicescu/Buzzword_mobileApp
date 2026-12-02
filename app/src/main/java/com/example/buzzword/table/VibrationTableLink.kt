@@ -18,8 +18,8 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * The real table. Sends with Person 1's Encoder + VibrationMotor.
- * Receives by keeping what SensorHub feels in a buffer and trying Person 1's Decoder on it twice a second
- * (her Decoder reads a whole recording, so we give it "the last few seconds" again and again).
+ * Receives by keeping what SensorHub feels in a buffer. When a buzz has started and then gone quiet,
+ * Person 1's Decoder reads the whole buffer (Hamming repairs wrong bits, the CRC says if it is intact).
  */
 class VibrationTableLink(
     context: Context,
@@ -39,14 +39,11 @@ class VibrationTableLink(
     private val incoming = MutableSharedFlow<Frame>(extraBufferCapacity = 16)
     override val frames: Flow<Frame> = incoming
 
-    /** If a frame had started, its header would be readable after this long. */
-    private val headerWaitMillis = bitsFor(letters = 0) * bitLengthMillis + 2_000L
-
     /**
-     * An ACK is a 1-letter frame (30 bits = 6 s at 200 ms). We wait for: the other phone to notice
-     * our message, its ACK buzz, and us to notice the ACK.
+     * An ACK is a 1-letter frame (78 bits = 15.6 s at 200 ms). After our message has finished we wait for:
+     * the other phone to notice the end (QUIET_MS), its ACK buzz, and us to notice the end of that (QUIET_MS).
      */
-    override val ackTimeoutMillis = bitsFor(letters = 1) * bitLengthMillis + 5_000L
+    override val ackTimeoutMillis = bitsFor(letters = 1) * bitLengthMillis + 2 * QUIET_MS + 5_000L
 
     init {
         sensorHub.onSample = { sample ->
@@ -78,36 +75,27 @@ class VibrationTableLink(
     private suspend fun tryDecode() {
         val snapshot = synchronized(samples) { samples.toList() }
         if (snapshot.size < 2) return
-        val spanMillis = (snapshot.last().timeNanos - snapshot.first().timeNanos) / 1_000_000
+        val strengths = snapshot.map { it.buzzStrength }
 
-        // 1) Header first (same steps as Person 1's CaptureActivity.decodeRecording)
-        val header = decoder.decode(snapshot, Encoder.HEADER_BITS)?.drop(Decoder.START_PATTERN.length)
-        if (header == null) {
-            trimToLast(headerWaitMillis) // nothing started: keep only the last few seconds
-            return
-        }
-        val letters = header.substring(11, 16).toInt(2) + 1
-
-        // 2) Whole frame
-        val full = decoder.decode(snapshot, Encoder.HEADER_BITS + 6 * letters)
-        if (full != null) {
-            synchronized(samples) { samples.clear() } // so the same frame isn't read twice
-            parse(header, full)?.let { incoming.emit(it) }
+        // 1) Is there a buzz in the buffer? If not, keep only the last few seconds.
+        val loud = strengths.sorted()[(strengths.size * 0.95).toInt()]
+        if (loud < MIN_BUZZ) {
+            trimToLast(IDLE_KEEP_MS)
             return
         }
 
-        // 3) Header read but the rest never came right: the frame was broken, start over
-        if (spanMillis > bitsFor(letters) * bitLengthMillis + headerWaitMillis + 2_000L) trimToLast(1_000L)
-    }
+        // 2) Still buzzing? Wait for the end of the message (unless it has gone on far too long).
+        val lastNanos = snapshot.last().timeNanos
+        val spanMillis = (lastNanos - snapshot.first().timeNanos) / 1_000_000
+        val recent = snapshot.filter { it.timeNanos > lastNanos - QUIET_MS * 1_000_000 }.map { it.buzzStrength }.average()
+        if (recent > QUIET_FRACTION * loud && spanMillis < MAX_BURST_MS) return
 
-    // Person 1: when Hamming74 + Crc16 are plugged into Encoder/Decoder, the bit positions change:
-    // update tryDecode() and parse() (or give us a Decoder.decodeFrame(samples) and we call that).
-    private fun parse(header: String, full: String): Frame? {
-        val type = FrameType.fromCode(header.substring(0, 3).toInt(2)) ?: return null
-        val from = header.substring(3, 7).toInt(2)
-        val to = header.substring(7, 11).toInt(2)
-        val text = Encoder.bitsToText(full.drop(Decoder.START_PATTERN.length + Encoder.HEADER_BITS)).trimEnd()
-        return Frame(type, from, to, text)
+        // 3) The buzz is over: read it. Either way this buzz is used up.
+        val message = decoder.decodeMessage(snapshot)
+        synchronized(samples) { samples.clear() }
+        if (message == null || !message.isIntact) return // broken: say nothing, so the sender resends
+        val type = FrameType.fromCode(message.type) ?: return
+        incoming.emit(Frame(type, message.from, message.to, message.text.trimEnd()))
     }
 
     private fun trimToLast(millis: Long) {
@@ -118,13 +106,18 @@ class VibrationTableLink(
         }
     }
 
-    /** Bits in a frame: start pattern + header + 6 per letter. */
-    private fun bitsFor(letters: Int) = Decoder.START_PATTERN.length + Encoder.HEADER_BITS + 6 * letters
+    /** Bits in a frame of this many letters (start pattern, header and text + CRC with Hamming), as the Encoder builds it. */
+    private fun bitsFor(letters: Int) = encoder.encode("A".repeat(letters.coerceAtLeast(1)), from = 0, to = 0).length
 
     override fun close() = sensorHub.stop()
 
     companion object {
         private const val CHECK_EVERY_MS = 500L
         private const val AFTER_BUZZ_MS = 300L
+        private const val MIN_BUZZ = 0.015        // under this = silence (noise is about 0.006)
+        private const val QUIET_MS = 1_500L       // this long without a buzz = the message has ended
+        private const val QUIET_FRACTION = 0.25   // "quiet" = less than a quarter of the loud level
+        private const val IDLE_KEEP_MS = 6_000L   // while silent, keep this much (the start of the next message)
+        private const val MAX_BURST_MS = 120_000L // never wait longer than this for a buzz to end
     }
 }
