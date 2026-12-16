@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -25,8 +27,10 @@ import com.example.buzzword.vibration.Encoder
 import com.example.buzzword.vibration.SensorHub
 import com.example.buzzword.vibration.VibrationMotor
 import java.io.File
+import java.time.LocalTime
+import kotlinx.coroutines.delay
 
-// test screen: record the accelerometer, buzz a pattern, save a CSV
+// test screen: record the accelerometer, buzz a pattern, save a CSV. Also shows face down, flip and lift
 class CaptureActivity : ComponentActivity() {
     private lateinit var sensorHub: SensorHub
     private val samples = ArrayList<AccelerometerSample>()
@@ -41,17 +45,29 @@ class CaptureActivity : ComponentActivity() {
     private var bitLengthMillis by mutableStateOf(Decoder.BIT_LENGTH_MILLIS)
     private var isRecording by mutableStateOf(false)
     private var statusText by mutableStateOf("Phone on the table, then Start.")
+    private var faceDown by mutableStateOf(false)
+    private val events = mutableStateListOf<String>()   // newest first: "12:03:45 Flip"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         sensorHub = SensorHub(this)
         vibrationMotor = VibrationMotor(this)
-        sensorHub.onSample = { sample -> samples.add(sample) }
+        sensorHub.onSample = { sample -> if (isRecording) samples.add(sample) }
+        sensorHub.onFlip = { addEvent("Flip") }
+        sensorHub.onLift = { addEvent("Lift") }
 
         setContent {
             BuzzwordTheme {
                 Surface(Modifier.fillMaxSize()) {
+                    LaunchedEffect(Unit) {
+                        while (true) {
+                            faceDown = sensorHub.isFaceDown()
+                            delay(200)
+                        }
+                    }
                     Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Face down: ${if (faceDown) "YES" else "no"}")
+                        Text("Events: " + events.take(5).joinToString("   ").ifEmpty { "flip or lift the phone" })
                         Text("Test message: \"$testMessage\" (about ${buzzSeconds()} s at $bitLengthMillis ms)")
                         Button(onClick = { if (isRecording) stopAndSave() else startRecording() }) {
                             Text(if (isRecording) "Stop and save" else "Start recording")
@@ -69,6 +85,16 @@ class CaptureActivity : ComponentActivity() {
         }
     }
 
+    // the sensors run while the screen is open, so flip, lift and face down always show
+    override fun onResume() {
+        super.onResume()
+        sensorHub.start()
+    }
+
+    private fun addEvent(name: String) {
+        events.add(0, "${LocalTime.now().withNano(0)} $name")
+    }
+
     // cycle bit length: 100 - 150 - 200 ms
     private fun changeBitLength() {
         bitLengthMillis = if (bitLengthMillis == 200L) 100L else bitLengthMillis + 50   // 100 -> 150 -> 200
@@ -81,7 +107,6 @@ class CaptureActivity : ComponentActivity() {
         samples.clear()
         patternStartNanos = -1L
         recordingStartNanos = SystemClock.elapsedRealtimeNanos()
-        sensorHub.start()
         isRecording = true
         statusText = "Recording... wait 2 s, then Buzz \"$testMessage\"."
     }
@@ -107,7 +132,6 @@ class CaptureActivity : ComponentActivity() {
 
     // save the csv
     private fun stopAndSave() {
-        sensorHub.stop()
         isRecording = false
         val fileName = "capture_${System.currentTimeMillis() / 1000}_${bitLengthMillis}ms.csv"
         val file = File(getExternalFilesDir(null), fileName)
@@ -139,5 +163,6 @@ class CaptureActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         if (isRecording) stopAndSave()
+        sensorHub.stop()
     }
 }
