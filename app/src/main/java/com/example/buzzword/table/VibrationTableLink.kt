@@ -69,6 +69,7 @@ class VibrationTableLink(
     override suspend fun send(frame: Frame) {
         sendLock.withLock { // one buzz at a time (e.g. an ACK while a message is buzzing)
             val bits = encoder.encode(frame.text, frame.from, frame.to, frame.type.code)
+            Log.d(TAG, "sending %s from seat %d to seat %d (%.1f s)".format(frame.type, frame.from, frame.to, bits.length * bitLengthMillis / 1000.0))
             transmitting = true // don't record our own motor
             try {
                 motor.playBits(bits, bitLengthMillis)
@@ -87,20 +88,23 @@ class VibrationTableLink(
         if (lastNanos - snapshot.first().timeNanos < QUIET_MS * 1_000_000) return // too little to judge yet
 
         // 0) This phone's own noise: the average level when nothing buzzes (a phone's sensor can be much noisier than another's).
-        // Measured on the last QUIET_MS: it follows the level down at once, and up only slowly while it is quiet.
+        // Measured on the last QUIET_MS: it follows the level down at once, and up very slowly while it is quiet
+        // (not faster: a faint buzz must not be taken for noise).
         val recent = snapshot.filter { it.timeNanos > lastNanos - QUIET_MS * 1_000_000 }
         val recentMean = recent.map { it.buzzStrength }.average()
         noise = when {
             noise == 0.0 -> recentMean // first look: assumes the table is quiet when the app starts
             recentMean < noise -> 0.8 * noise + 0.2 * recentMean
-            recentMean < QUIET_FACTOR * noise -> 0.95 * noise + 0.05 * recentMean
+            recentMean < QUIET_FACTOR * noise -> 0.995 * noise + 0.005 * recentMean
             else -> noise
         }
         val buzzLevel = max(BUZZ_FACTOR * noise, MIN_LEVEL)
         val quietLevel = max(QUIET_FACTOR * noise, MIN_LEVEL)
 
         // 1) Is there a buzz in the buffer? (a few seconds clearly above the noise: one tap is not enough)
-        val loudSeconds = secondMeans(snapshot).filter { it.second >= buzzLevel }
+        val seconds = secondMeans(snapshot)
+        val loudSeconds = seconds.filter { it.second >= buzzLevel }
+        logLevels(noise, seconds.maxOf { it.second }, loudSeconds.size)
         if (loudSeconds.size < MIN_LOUD_SECONDS) {
             trimToLast(IDLE_KEEP_MS) // keep only the last few seconds (the start of the next message)
             return
@@ -129,6 +133,16 @@ class VibrationTableLink(
             Log.d(TAG, "ACK with a failed CRC: the header is used, the text is ignored")
         }
         incoming.emit(Frame(type, message.from, message.to, message.text.trimEnd()))
+    }
+
+    // For the log, at most every 2 s and only when something shakes the phone: how close is it to being heard as a buzz?
+    private var lastLevelLogMillis = 0L
+
+    private fun logLevels(noise: Double, loudestSecond: Double, loudSeconds: Int) {
+        val now = System.currentTimeMillis()
+        if (loudestSecond < 1.15 * noise || now - lastLevelLogMillis < 2_000) return
+        lastLevelLogMillis = now
+        Log.d(TAG, "level: noise %.4f, loudest second %.4f (%.2fx), %d s above the buzz line".format(noise, loudestSecond, loudestSecond / noise, loudSeconds))
     }
 
     // Average buzz strength of every second of the recording: (start time, average)
