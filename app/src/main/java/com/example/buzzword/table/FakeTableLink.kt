@@ -17,16 +17,30 @@ class FakeTableLink(private val ackLossChance: Float = 0.3f) : TableLink {
     private val incoming = MutableSharedFlow<Frame>(extraBufferCapacity = 16)
     override val frames: Flow<Frame> = incoming
 
+    /** Until this time, the pretend table is "busy" (someone else is buzzing). */
+    @Volatile private var busyUntil = 0L
+
+    override fun isQuiet(): Boolean = System.currentTimeMillis() >= busyUntil
+
+    override fun buzzMillis(frame: Frame): Long = BUZZ_MS
+
     override suspend fun send(frame: Frame) {
-        delay(1_000) // pretend the buzzing takes time
+        delay(BUZZ_MS) // pretend the buzzing takes time
         if (frame.type == FrameType.DATA && Random.nextFloat() >= ackLossChance) {
             delay(500)
             incoming.emit(Frame(FrameType.ACK, from = frame.to, to = frame.from))
         }
     }
 
-    /** Pretends another phone sent us a message. */
+    /** Pretends another phone sends us a message: the table is busy for 3 s, then the message arrives. */
     suspend fun simulateIncoming(from: Int, to: Int, text: String) {
+        busyUntil = System.currentTimeMillis() + INCOMING_BUZZ_MS
+        delay(INCOMING_BUZZ_MS)
         incoming.emit(Frame(FrameType.DATA, from, to, text))
+    }
+
+    companion object {
+        private const val BUZZ_MS = 2_000L
+        private const val INCOMING_BUZZ_MS = 3_000L
     }
 }

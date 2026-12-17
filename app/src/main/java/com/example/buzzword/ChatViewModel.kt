@@ -12,6 +12,9 @@ import com.example.buzzword.table.TableManager
 import com.example.buzzword.table.VibrationTableLink
 import com.example.buzzword.vibration.Decoder
 import com.example.buzzword.vibration.Encoder
+import com.example.buzzword.vibration.SensorHub
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +60,45 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val sendState: StateFlow<TableManager.SendState> = tableManager.sendState
     val received: SharedFlow<ReceivedMessage> = tableManager.received
 
+    // ---------- Flip to send (week 4) ----------
+    // Person 1's SensorHub says when the phone was turned over (onFlip) and whether it lies face down (isFaceDown).
+    // Its own instance, so it works on the simulated table too (e.g. the emulator's virtual sensors).
+    private val motionHub = SensorHub(application)
+
+    /** The message the Write screen has ready (text + recipient). null = nothing to send on a flip. */
+    private var armed: Pair<String, Phone>? = null
+
+    init {
+        motionHub.onFlip = { onFlip() }
+        motionHub.start()
+    }
+
+    /** Called by the Write screen whenever the text or the recipient changes. */
+    fun armFlipToSend(text: String, recipient: Phone?) {
+        armed = if (text.isNotBlank() && recipient != null) text to recipient else null
+    }
+
+    /** Called when the Write screen closes: flipping the phone elsewhere sends nothing. */
+    fun disarmFlipToSend() {
+        armed = null
+    }
+
+    /** "Flip phone face-down" (activity diagram). A flip alone is not enough: the phone must then lie face down. */
+    private fun onFlip() {
+        val (text, recipient) = armed ?: return
+        if (sendState.value.inProgress) return
+        viewModelScope.launch {
+            val faceDown = withTimeoutOrNull(FACE_DOWN_WAIT_MS) {
+                while (!motionHub.isFaceDown()) delay(100) // isFaceDown = 1 s face down + proximity "near"
+                true
+            } ?: false
+            if (faceDown && armed != null) {
+                armed = null // one flip = one message (flipping again doesn't resend it)
+                send(text, recipient)
+            }
+        }
+    }
+
     fun send(text: String, recipient: Phone) {
         val message = Message(_me.value, recipient, text.trim(), mode, counter = System.currentTimeMillis())
         _messages.update { it + message }
@@ -84,13 +126,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         link.close() // stop the accelerometer
+        motionHub.stop()
     }
 
     companion object {
         private const val KEY_ME = "my_phone_id"
+        private const val FACE_DOWN_WAIT_MS = 3_000L // after the flip, the phone must be lying face down within 3 s
 
         /** true = test on one phone / emulator. Set to false for the real two-phone demo. */
-        const val USE_SIMULATED_TABLE = false
+        const val USE_SIMULATED_TABLE = true
 
         /** Letters Person 1's Encoder can't send (they arrive as '?'), e.g. "ă". */
         fun unsupportedCharacters(text: String): List<Char> =
@@ -100,9 +144,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         fun textAsSent(text: String): String =
             text.uppercase().map { if (it in Encoder.ALPHABET) it else '?' }.joinToString("")
 
-        /** How long the message buzzes: every bit of the real frame (error correction included) takes BIT_LENGTH_MILLIS. */
-        fun sendMillis(text: String): Long =
-            Encoder().encode(text, from = 0, to = 0).length * Decoder.BIT_LENGTH_MILLIS
+        /** How long the message buzzes: exactly the bits Person 1's Encoder makes (with CRC + Hamming). */
+        fun sendMillis(text: String): Long {
+            val bits = Encoder().encode(textAsSent(text).ifBlank { " " }, from = 0, to = 0).length
+            return bits * Decoder.BIT_LENGTH_MILLIS
+        }
     }
 }
 

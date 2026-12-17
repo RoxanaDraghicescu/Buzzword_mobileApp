@@ -23,17 +23,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -43,6 +44,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,6 +67,7 @@ import com.example.buzzword.ChatViewModel
 import com.example.buzzword.SavedMessagesViewModel
 import com.example.buzzword.data.SavedMessage
 import com.example.buzzword.table.TableManager
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -79,9 +85,13 @@ fun WriteScreen(
     var recipientId by rememberSaveable { mutableStateOf<Int?>(null) }
     var showPicker by rememberSaveable { mutableStateOf(false) }
     val recipient = phones.find { it.id == recipientId }
-    val sending = sendState is TableManager.SendState.Sending
+    val sending = sendState.inProgress
     val canSend = text.isNotBlank() && recipient != null && !sending
     val max = SavedMessagesViewModel.MAX_TEXT_LENGTH
+
+    // Flip to send: tell ChatViewModel what is ready, and forget it when this screen closes.
+    LaunchedEffect(text, recipient) { chatViewModel.armFlipToSend(text, recipient) }
+    DisposableEffect(Unit) { onDispose { chatViewModel.disarmFlipToSend() } }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -172,6 +182,8 @@ fun WriteScreen(
             }
         }
 
+        if (canSend) FlipHintCard()
+
         Spacer(Modifier.height(8.dp))
         Button(
             onClick = { recipient?.let { chatViewModel.send(text, it) } },
@@ -181,13 +193,8 @@ fun WriteScreen(
         ) {
             Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Send")
+            Text("Send now")
         }
-        Text(
-            "Flip to send comes in week 4.",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
 
         SendStatusCard(sendState)
     }
@@ -211,19 +218,74 @@ private fun SectionLabel(text: String) {
     )
 }
 
-/** "Sending… / Delivered to Ana / Not delivered" (activity diagram: Show "Delivered", Ask to resend). */
+/** "Flip phone face-down" (activity diagram): shown when the message is ready. */
+@Composable
+private fun FlipHintCard() {
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Refresh, contentDescription = null)
+            Spacer(Modifier.width(16.dp))
+            Column {
+                Text("Ready: flip to send", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Turn the phone over and lay it face-down on the table.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
+/** Waiting for a quiet table / Buzzing (with progress) / Waiting for the reply / Delivered / Not delivered. */
 @Composable
 private fun SendStatusCard(state: TableManager.SendState) {
     val colors = MaterialTheme.colorScheme
+    val attemptNote: (Int) -> String = { attempt ->
+        if (attempt == 1) "" else " · attempt $attempt of ${TableManager.MAX_ATTEMPTS}"
+    }
     when (state) {
         TableManager.SendState.Idle -> Unit
-        is TableManager.SendState.Sending -> StatusCard(
+        is TableManager.SendState.WaitingForQuiet -> StatusCard(
             container = colors.secondaryContainer,
             content = colors.onSecondaryContainer,
-            title = "Sending to ${state.to.name}…",
-            subtitle = if (state.attempt == 1) "Buzzing the message through the table"
-            else "No answer, trying again (attempt ${state.attempt} of ${TableManager.MAX_ATTEMPTS})",
-            showProgress = true,
+            title = "Waiting for a quiet table…",
+            subtitle = "So two messages don't buzz at the same time${attemptNote(state.attempt)}",
+            showProgressBar = true, // no progress given: the bar moves back and forth (unknown length)
+        )
+        is TableManager.SendState.Buzzing -> {
+            // How far the buzzing is, updated 10 times a second from the start time and the length.
+            var fraction by remember(state) { mutableFloatStateOf(0f) }
+            LaunchedEffect(state) {
+                while (fraction < 1f) {
+                    val elapsed = System.currentTimeMillis() - state.startedAtMillis
+                    fraction = if (state.durationMillis <= 0) 1f
+                    else (elapsed.toFloat() / state.durationMillis).coerceIn(0f, 1f)
+                    delay(100)
+                }
+            }
+            val secondsLeft = ((1f - fraction) * state.durationMillis / 1000f).toInt()
+            StatusCard(
+                container = colors.secondaryContainer,
+                content = colors.onSecondaryContainer,
+                title = "Buzzing to ${state.to.name}… ${(fraction * 100).toInt()}%",
+                subtitle = "About $secondsLeft s left${attemptNote(state.attempt)}",
+                showProgressBar = true,
+                progress = { fraction },
+            )
+        }
+        is TableManager.SendState.WaitingForAck -> StatusCard(
+            container = colors.secondaryContainer,
+            content = colors.onSecondaryContainer,
+            title = "Waiting for ${state.to.name} to buzz back…",
+            subtitle = "If no answer comes, the message is sent again${attemptNote(state.attempt)}",
+            showProgressBar = true,
         )
         is TableManager.SendState.Delivered -> StatusCard(
             container = colors.primaryContainer,
@@ -242,6 +304,10 @@ private fun SendStatusCard(state: TableManager.SendState) {
     }
 }
 
+/**
+ * One status card. While sending it has a progress bar:
+ * without [progress] the bar just moves (we don't know how long it takes), with it the bar is filled to that fraction.
+ */
 @Composable
 private fun StatusCard(
     container: Color,
@@ -249,23 +315,33 @@ private fun StatusCard(
     title: String,
     subtitle: String,
     icon: ImageVector? = null,
-    showProgress: Boolean = false,
+    showProgressBar: Boolean = false,
+    progress: (() -> Float)? = null,
 ) {
     Card(
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = container, contentColor = content),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (showProgress) {
-                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp, color = content)
-            } else if (icon != null) {
-                Icon(icon, contentDescription = null)
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (icon != null) {
+                    Icon(icon, contentDescription = null)
+                    Spacer(Modifier.width(16.dp))
+                }
+                Column {
+                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall)
+                }
             }
-            Spacer(Modifier.width(16.dp))
-            Column {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall)
+            if (showProgressBar) {
+                Spacer(Modifier.height(12.dp))
+                val barModifier = Modifier.fillMaxWidth().height(6.dp)
+                if (progress == null) {
+                    LinearProgressIndicator(modifier = barModifier, color = content, trackColor = content.copy(alpha = 0.2f))
+                } else {
+                    LinearProgressIndicator(progress = progress, modifier = barModifier, color = content, trackColor = content.copy(alpha = 0.2f))
+                }
             }
         }
     }

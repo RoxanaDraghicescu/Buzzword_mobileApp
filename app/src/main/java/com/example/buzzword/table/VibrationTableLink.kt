@@ -38,6 +38,7 @@ class VibrationTableLink(
     private val samples = ArrayList<AccelerometerSample>() // what the table felt recently
     private var noise = 0.0 // this phone's average buzz strength when nothing buzzes (0 = not measured yet)
     @Volatile private var transmitting = false
+    @Volatile private var quietNow = true // Person 2 (week 4): nobody is buzzing right now
     private val sendLock = Mutex()
 
     private val incoming = MutableSharedFlow<Frame>(extraBufferCapacity = 16)
@@ -100,23 +101,26 @@ class VibrationTableLink(
         }
         val buzzLevel = max(BUZZ_FACTOR * noise, MIN_LEVEL)
         val quietLevel = max(QUIET_FACTOR * noise, MIN_LEVEL)
+        val recentQuiet = recentMean < quietLevel
 
         // 1) Is there a buzz in the buffer? (a few seconds clearly above the noise: one tap is not enough)
         val seconds = secondMeans(snapshot)
         val loudSeconds = seconds.filter { it.second >= buzzLevel }
         logLevels(noise, seconds.maxOf { it.second }, loudSeconds.size)
         if (loudSeconds.size < MIN_LOUD_SECONDS) {
+            quietNow = recentQuiet // no message in the buffer: quiet if the last seconds are quiet
             trimToLast(IDLE_KEEP_MS) // keep only the last few seconds (the start of the next message)
             return
         }
         val loud = loudSeconds.maxOf { it.second }
+        quietNow = false // a message is on the table (even during its silent bits) until it has been read
 
         // 2) Still buzzing? Wait for the end of the message (unless it has gone on far too long).
         // On a weak table the faint bits of a message look like silence, so the buzz is never judged over
         // before one whole (shortest) frame has gone by since it started.
         val firstBuzzNanos = loudSeconds.first().first
         val spanMillis = (lastNanos - firstBuzzNanos) / 1_000_000
-        val isQuiet = recentMean < quietLevel
+        val isQuiet = recentQuiet
         if ((!isQuiet || spanMillis < minFrameMillis) && spanMillis < maxFrameMillis) return
 
         // 3) Read it (only what comes from the first buzz on). Either way this buzz is used up.
@@ -167,6 +171,13 @@ class VibrationTableLink(
 
     /** Bits in a frame of this many letters (start pattern, header and text + CRC with Hamming), as the Encoder builds it. */
     private fun bitsFor(letters: Int) = encoder.encode("A".repeat(letters.coerceAtLeast(1)), from = 0, to = 0).length
+
+    /** Person 2 (week 4): "Table quiet?" before sending. */
+    override fun isQuiet(): Boolean = quietNow && !transmitting
+
+    /** Person 2 (week 4): how long this frame buzzes, for the progress bar. */
+    override fun buzzMillis(frame: Frame): Long =
+        encoder.encode(frame.text, frame.from, frame.to, frame.type.code).length * bitLengthMillis
 
     override fun close() = sensorHub.stop()
 
