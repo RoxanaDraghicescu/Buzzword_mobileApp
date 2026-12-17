@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
 
 
+    <!-- Hear the buzz of the other phone's motor (only its loudness is used, nothing is recorded) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
     <application
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -29,7 +32,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Lab tool, opened from the button in the top bar -->
+        <!-- Lab tool, opened from Settings -->
         <activity
             android:name=".CaptureActivity"
             android:exported="false"

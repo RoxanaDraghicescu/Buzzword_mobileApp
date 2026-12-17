@@ -1,6 +1,8 @@
 package com.example.buzzword.vibration
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -8,20 +10,21 @@ import android.hardware.SensorManager
 import kotlin.math.abs
 import kotlin.math.sqrt
 
-// one reading: time, raw x/y/z, filtered buzz
+// one reading: time, raw x/y/z, filtered buzz (felt), and how loud the buzz sounded (heard, 0 = no microphone)
 data class AccelerometerSample(
     val timeNanos: Long,
     val x: Float, val y: Float, val z: Float,
-    val buzzStrength: Float
+    val buzzStrength: Float,
+    val soundStrength: Float = 0f
 )
 
 // reads the accelerometer and extracts the buzz
-class SensorHub(context: Context) : SensorEventListener {
+class SensorHub(private val context: Context) : SensorEventListener {
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     private val accelerometer: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private val gyroscope: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     private val proximity: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY)
-    // later: mic
+    private val microphone = Microphone { level -> latestSound = level }
 
     var onFlip: (() -> Unit)? = null    // the phone turned over (more than 150 degrees in 1.5 s)
     var onLift: (() -> Unit)? = null    // picked up: a sudden move, or something that was near is now far
@@ -35,6 +38,7 @@ class SensorHub(context: Context) : SensorEventListener {
     private val previousOutputs = FloatArray(3)
 
     private var previousTimeNanos = 0L
+    @Volatile private var latestSound = 0f   // how loud the buzz sounded in the last 10 ms
     private var latestZ = 0f
     private var latestTimeNanos = 0L
 
@@ -57,6 +61,9 @@ class SensorHub(context: Context) : SensorEventListener {
     // sample as fast as the phone allows
     fun start() {
         previousTimeNanos = 0L
+        latestSound = 0f
+        // hear the buzz too, if the user allowed the microphone
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) microphone.start()
         previousGyroNanos = 0L
         recentTurns.clear()
         turnX = 0f; turnY = 0f; turnZ = 0f
@@ -65,7 +72,13 @@ class SensorHub(context: Context) : SensorEventListener {
         proximity?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
     }
 
-    fun stop() = sensorManager.unregisterListener(this)
+    fun stop() {
+        sensorManager.unregisterListener(this)
+        microphone.stop()
+    }
+
+    // true while the microphone is listening
+    fun isHearing() = microphone.isRunning
 
     // face down for at least 1 second (a phone without a proximity sensor only uses gravity)
     fun isFaceDown() = faceDownSinceNanos != 0L && latestTimeNanos - faceDownSinceNanos >= FACE_DOWN_NANOS
@@ -146,7 +159,7 @@ class SensorHub(context: Context) : SensorEventListener {
         val filteredZ = highPass(2, z, secondsSinceLastSample)
         val buzzStrength = sqrt(filteredX * filteredX + filteredY * filteredY + filteredZ * filteredZ)
 
-        onSample?.invoke(AccelerometerSample(event.timestamp, x, y, z, buzzStrength))
+        onSample?.invoke(AccelerometerSample(event.timestamp, x, y, z, buzzStrength, latestSound))
     }
 
     // keep fast changes only (gravity -> ~0)
