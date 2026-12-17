@@ -136,4 +136,68 @@ class DecoderTest {
         val bits = Decoder().decode(samples, 16)
         assertEquals(Decoder.START_PATTERN + "00000000" + "00000000", bits)
     }
+
+    // ---- Feel + hear: the accelerometer and the microphone read the same buzz ----
+
+    // Level of every bit for the felt and the heard buzz (steady inside a bit, like the real-recording tests above)
+    private fun bothRecording(frame: String, feel: List<Double>, hear: List<Double>): List<AccelerometerSample> =
+        (0L..30000L step 10).map { t ->
+            val bit = ((t - 2400) / ms).toInt()
+            val inside = t >= 2400 && bit < frame.length
+            AccelerometerSample(
+                t * 1_000_000, 0f, 0f, 0f,
+                (if (inside) feel[bit] else 0.005).toFloat(),
+                (if (inside) hear[bit] else 0.0005).toFloat()
+            )
+        }
+
+    private fun levels(frame: String, on: Double, off: Double) = frame.map { if (it == '1') on else off }
+
+    // Some 0-bits of the body (never the header), spread out, to read wrong on purpose
+    private fun someZeros(frame: String) = frame.indices.filter { it >= 40 && frame[it] == '0' }.let { listOf(it[0], it[8], it[16]) }
+
+    @Test
+    fun hearsTheMessageWhenNothingIsFelt() {
+        val frame = Encoder().encode("HELLO", from = 1, to = 2)
+        val samples = bothRecording(frame, feel = levels(frame, 0.005, 0.005), hear = levels(frame, 0.05, 0.002))
+        assertNull(Decoder(use = Use.FEEL).decodeMessage(samples))   // felt alone: nothing
+        assertEquals("HELLO", Decoder(use = Use.HEAR).decodeMessage(samples)?.text)
+        val both = Decoder().decodeMessage(samples)!!
+        assertEquals("HELLO", both.text)
+        assertTrue(both.isIntact)
+    }
+
+    @Test
+    fun soundWinsWhenTheFeelIsWeaklyWrong() {
+        val frame = Encoder().encode("HELLO", from = 1, to = 2)
+        val feel = levels(frame, 0.2, 0.005).toMutableList()
+        for (bit in someZeros(frame)) feel[bit] = 0.12   // a 0 that feels a bit like a 1
+        val samples = bothRecording(frame, feel, hear = levels(frame, 0.05, 0.002))
+        val felt = Decoder(use = Use.FEEL).decodeMessage(samples)!!
+        assertTrue(felt.fixedErrors >= 1)   // felt alone, Hamming had to repair
+        val both = Decoder().decodeMessage(samples)!!
+        assertEquals("HELLO", both.text)
+        assertTrue(both.isIntact)
+        assertEquals(0, both.fixedErrors)   // together: nothing to repair
+    }
+
+    @Test
+    fun feelWinsWhenTheSoundIsWeaklyWrong() {
+        val frame = Encoder().encode("HELLO", from = 1, to = 2)
+        val hear = levels(frame, 0.05, 0.002).toMutableList()
+        for (bit in someZeros(frame)) hear[bit] = 0.03   // a 0 that sounds a bit like a 1
+        val samples = bothRecording(frame, feel = levels(frame, 0.2, 0.005), hear = hear)
+        val both = Decoder().decodeMessage(samples)!!
+        assertEquals("HELLO", both.text)
+        assertTrue(both.isIntact)
+        assertEquals(0, both.fixedErrors)
+    }
+
+    @Test
+    fun withoutAMicrophoneOnlyTheFeelIsUsed() {
+        val frame = Encoder().encode("HELLO", from = 1, to = 2)
+        val samples = recording(frame, 1200, 30000)   // soundStrength stays 0
+        assertNull(Decoder(use = Use.HEAR).decodeMessage(samples))
+        assertEquals("HELLO", Decoder().decodeMessage(samples)?.text)
+    }
 }
