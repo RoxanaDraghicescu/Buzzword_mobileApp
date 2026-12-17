@@ -8,6 +8,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.sqrt
 
 // one reading: time, raw x/y/z, filtered buzz (felt), and how loud the buzz sounded (heard, 0 = no microphone)
@@ -54,6 +55,10 @@ class SensorHub(private val context: Context) : SensorEventListener {
     private var turnZ = 0f
     private var previousGyroNanos = 0L
 
+    // flip without a gyroscope (e.g. the J330F has none): which way gravity points, over the last 1.5 s
+    private class Direction(val timeNanos: Long, val x: Float, val y: Float, val z: Float)
+    private val recentDirections = ArrayDeque<Direction>()
+
     // so one flip or one lift is reported once, not 100 times
     private var lastFlipNanos = 0L
     private var lastLiftNanos = 0L
@@ -66,6 +71,7 @@ class SensorHub(private val context: Context) : SensorEventListener {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) microphone.start()
         previousGyroNanos = 0L
         recentTurns.clear()
+        recentDirections.clear()
         turnX = 0f; turnY = 0f; turnZ = 0f
         accelerometer?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST) }
         gyroscope?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
@@ -120,6 +126,28 @@ class SensorHub(private val context: Context) : SensorEventListener {
         }
     }
 
+    // flip without a gyroscope: the phone is turned over when the way gravity points turns more than 150 degrees in 1.5 s
+    private fun checkFlipByGravity(now: Long, x: Float, y: Float, z: Float) {
+        val length = sqrt(x * x + y * y + z * z)
+        if (length < 1f) return
+        if (recentDirections.isEmpty() || now - recentDirections.last().timeNanos >= DIRECTION_EVERY_NANOS) {
+            recentDirections.addLast(Direction(now, x / length, y / length, z / length))   // one every 40 ms is plenty
+        }
+        while (recentDirections.isNotEmpty() && now - recentDirections.first().timeNanos > FLIP_WINDOW_NANOS) {
+            recentDirections.removeFirst()
+        }
+        val newest = recentDirections.lastOrNull() ?: return
+        val biggestTurn = recentDirections.maxOf { old ->
+            val dot = (old.x * newest.x + old.y * newest.y + old.z * newest.z).coerceIn(-1f, 1f)
+            Math.toDegrees(acos(dot).toDouble())
+        }
+        if (biggestTurn > FLIP_DEGREES && now - lastFlipNanos > EVENT_PAUSE_NANOS) {
+            lastFlipNanos = now
+            recentDirections.clear()
+            onFlip?.invoke()
+        }
+    }
+
     // proximity: near = closer than its maximum range. Near -> far = lifted
     private fun onProximity(event: SensorEvent) {
         val wasNear = isNear
@@ -142,6 +170,7 @@ class SensorHub(private val context: Context) : SensorEventListener {
         latestZ = z
         latestTimeNanos = event.timestamp
         updateFaceDown()
+        if (gyroscope == null) checkFlipByGravity(event.timestamp, x, y, z)
 
         // sudden move: the total pull is far from plain gravity (9.8)
         if (abs(sqrt(x * x + y * y + z * z) - GRAVITY) > SUDDEN_MOVE) lift(event.timestamp)
@@ -179,6 +208,7 @@ class SensorHub(private val context: Context) : SensorEventListener {
         const val FLIP_DEGREES = 150.0
         const val FLIP_WINDOW_NANOS = 1_500_000_000L  // 1.5 s
         const val FACE_DOWN_NANOS = 1_000_000_000L    // 1 s
+        const val DIRECTION_EVERY_NANOS = 40_000_000L   // 40 ms
         const val EVENT_PAUSE_NANOS = 1_000_000_000L  // after a flip or lift, wait 1 s before the next one
     }
 }
