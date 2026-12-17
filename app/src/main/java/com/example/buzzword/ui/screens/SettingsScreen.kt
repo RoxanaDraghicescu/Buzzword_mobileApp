@@ -21,16 +21,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,13 +49,20 @@ import com.example.buzzword.ChatViewModel
 import com.example.buzzword.Phone
 
 @Composable
-fun SettingsScreen(chatViewModel: ChatViewModel, onOpenDiagnostics: () -> Unit) {
+fun SettingsScreen(
+    chatViewModel: ChatViewModel,
+    accountEmail: String,
+    onSignOut: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
+) {
     val me by chatViewModel.me.collectAsStateWithLifecycle()
+    var askSignOut by remember { mutableStateOf(false) }
 
     Column(
         Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        AccountCard(email = accountEmail, onSignOutClick = { askSignOut = true })
         ThisPhoneCard(me = me, all = chatViewModel.allPhones, onSelect = chatViewModel::setMe)
         SettingsRow(
             icon = Icons.Outlined.Info,
@@ -62,6 +76,43 @@ fun SettingsScreen(chatViewModel: ChatViewModel, onOpenDiagnostics: () -> Unit) 
             subtitle = "Off, Repetition ×3, Hamming · coming in week 5",
             onClick = null,
         )
+    }
+
+    if (askSignOut) {
+        AlertDialog(
+            onDismissRequest = { askSignOut = false },
+            title = { Text("Sign out?") },
+            text = { Text("Your saved messages and history stay on this phone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    askSignOut = false
+                    onSignOut()
+                }) { Text("Sign out") }
+            },
+            dismissButton = { TextButton(onClick = { askSignOut = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** Who is signed in, with a Sign out button. */
+@Composable
+private fun AccountCard(email: String, onSignOutClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerLowest),
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            RoundIcon(Icons.Outlined.Person)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Signed in as", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                Text(email, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            }
+            OutlinedButton(onClick = onSignOutClick, shape = MaterialTheme.shapes.medium) { Text("Sign out") }
+        }
     }
 }
 

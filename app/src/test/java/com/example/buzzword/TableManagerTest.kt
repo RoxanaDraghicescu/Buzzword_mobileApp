@@ -9,6 +9,8 @@ import com.example.buzzword.table.TableManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -26,6 +28,8 @@ class TableManagerTest {
     /** A test table: remembers what was sent; can confirm automatically. */
     private class TestLink(private val autoAck: Boolean = false) : TableLink {
         override val ackTimeoutMillis = 3_000L
+        var quiet = true // is anyone else buzzing on the test table?
+        override fun isQuiet() = quiet
         val sent = mutableListOf<Frame>()
         val incoming = MutableSharedFlow<Frame>(extraBufferCapacity = 16)
         override val frames: Flow<Frame> = incoming
@@ -106,5 +110,24 @@ class TableManagerTest {
         assertEquals(1, dao.saved.size)
         assertEquals("Bob", dao.saved[0].sender)
         assertEquals(2, link.sent.count { it.type == FrameType.ACK }) // confirmed both times
+    }
+
+    @Test
+    fun waitsForAQuietTable_beforeBuzzing() = runTest {
+        val link = TestLink(autoAck = true).apply { quiet = false } // someone else is buzzing
+        val manager = TableManager(link, FakeDao(), backgroundScope, ana, phones)
+        runCurrent()
+
+        val sending = launch { manager.send(Message(ana, bob, "HI", Mode.OPEN, 0)) }
+        advanceTimeBy(10_000) // 10 s of (virtual) waiting
+
+        assertTrue(link.sent.isEmpty()) // nothing buzzed while the table was busy
+        assertTrue(manager.sendState.value is TableManager.SendState.WaitingForQuiet)
+
+        link.quiet = true // the other phone has finished
+        sending.join()
+
+        assertEquals(1, link.sent.size)
+        assertEquals(TableManager.SendState.Delivered(bob), manager.sendState.value)
     }
 }

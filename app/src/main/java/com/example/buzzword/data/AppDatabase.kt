@@ -8,23 +8,23 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * The local database, saved as a file on the phone ("buzzword.db").
- * Because it is a file, data survives closing the app: this is the Persistence point.
- * Each new table added later means version + 1.
- * Version 2: added the received_messages table.
+ * The app's local database, the file "buzzword.db" on the phone.
+ * Version 2 added received_messages, version 3 adds users (sign up / sign in).
+ * Each migration adds the new table WITHOUT deleting the data already on the phone.
  */
 @Database(
-    entities = [SavedMessage::class, ReceivedMessage::class],
-    version = 2,
+    entities = [SavedMessage::class, ReceivedMessage::class, User::class],
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
 
     abstract fun savedMessageDao(): SavedMessageDao
     abstract fun receivedMessageDao(): ReceivedMessageDao
+    abstract fun userDao(): UserDao
 
     companion object {
-        /** From version 1 to 2: create the new table. Existing data stays. */
+        /** From version 1 to 2: the history of received messages. */
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
@@ -34,6 +34,20 @@ abstract class AppDatabase : RoomDatabase() {
                             "`text` TEXT NOT NULL, " +
                             "`receivedAt` INTEGER NOT NULL)"
                 )
+            }
+        }
+
+        /** From version 2 to 3: the accounts, with one account per email (unique index). */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `users` (" +
+                            "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                            "`email` TEXT NOT NULL, " +
+                            "`passwordHash` TEXT NOT NULL, " +
+                            "`salt` TEXT NOT NULL)"
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_users_email` ON `users` (`email`)")
             }
         }
 
@@ -47,7 +61,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "buzzword.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

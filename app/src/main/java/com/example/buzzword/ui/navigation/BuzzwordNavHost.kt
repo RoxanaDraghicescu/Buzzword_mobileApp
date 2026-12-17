@@ -72,7 +72,11 @@ const val DIAGNOSTICS_ROUTE = "diagnostics"
 /** "User interface" box from the component diagram: top bar, bottom bar, and the NavHost. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BuzzwordNavHost(chatViewModel: ChatViewModel) {
+fun BuzzwordNavHost(
+    chatViewModel: ChatViewModel,
+    accountEmail: String,
+    onSignOut: () -> Unit,
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -98,7 +102,7 @@ fun BuzzwordNavHost(chatViewModel: ChatViewModel) {
                         }
                     }
                 },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = colors.background),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
             )
         },
         bottomBar = {
@@ -150,7 +154,12 @@ fun BuzzwordNavHost(chatViewModel: ChatViewModel) {
             composable(Screen.Write.route) { WriteScreen(chatViewModel) }
             composable(Screen.Receive.route) { ReceiveScreen(chatViewModel) }
             composable(Screen.Settings.route) {
-                SettingsScreen(chatViewModel, onOpenDiagnostics = { navController.navigate(DIAGNOSTICS_ROUTE) })
+                SettingsScreen(
+                    chatViewModel = chatViewModel,
+                    accountEmail = accountEmail,
+                    onSignOut = onSignOut,
+                    onOpenDiagnostics = { navController.navigate(DIAGNOSTICS_ROUTE) },
+                )
             }
             composable(DIAGNOSTICS_ROUTE) { DiagnosticsScreen() }
         }
