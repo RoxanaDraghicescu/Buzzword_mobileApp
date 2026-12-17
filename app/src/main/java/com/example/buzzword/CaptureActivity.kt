@@ -1,11 +1,14 @@
 package com.example.buzzword
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,7 +27,9 @@ import com.example.buzzword.ui.theme.BuzzwordTheme
 import com.example.buzzword.vibration.AccelerometerSample
 import com.example.buzzword.vibration.Decoder
 import com.example.buzzword.vibration.Encoder
+import com.example.buzzword.vibration.ReceivedMessage
 import com.example.buzzword.vibration.SensorHub
+import com.example.buzzword.vibration.Use
 import com.example.buzzword.vibration.VibrationMotor
 import java.io.File
 import java.time.LocalTime
@@ -48,11 +53,27 @@ class CaptureActivity : ComponentActivity() {
     private var faceDown by mutableStateOf(false)
     private val events = mutableStateListOf<String>()   // newest first: "12:03:45 Flip"
 
+    // how strong the buzz is felt and heard right now (smoothed), shown to see that both sensors work
+    private var smoothFeel = 0f
+    private var smoothHear = 0f
+    private var feelText by mutableStateOf("-")
+    private var hearText by mutableStateOf("-")
+
+    // the microphone needs the user's OK (only its loudness is used, nothing is recorded)
+    private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         sensorHub = SensorHub(this)
         vibrationMotor = VibrationMotor(this)
-        sensorHub.onSample = { sample -> if (isRecording) samples.add(sample) }
+        sensorHub.onSample = { sample ->
+            if (isRecording) samples.add(sample)
+            smoothFeel += 0.02f * (sample.buzzStrength - smoothFeel)
+            smoothHear += 0.02f * (sample.soundStrength - smoothHear)
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
         sensorHub.onFlip = { addEvent("Flip") }
         sensorHub.onLift = { addEvent("Lift") }
 
@@ -62,10 +83,13 @@ class CaptureActivity : ComponentActivity() {
                     LaunchedEffect(Unit) {
                         while (true) {
                             faceDown = sensorHub.isFaceDown()
+                            feelText = "%.3f".format(smoothFeel)
+                            hearText = if (sensorHub.isHearing()) "%.4f".format(smoothHear) else "off (allow the microphone)"
                             delay(200)
                         }
                     }
                     Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Feel: $feelText     Hear: $hearText")
                         Text("Face down: ${if (faceDown) "YES" else "no"}")
                         Text("Events: " + events.take(5).joinToString("   ").ifEmpty { "flip or lift the phone" })
                         Text("Test message: \"$testMessage\" (about ${buzzSeconds()} s at $bitLengthMillis ms)")
@@ -136,11 +160,11 @@ class CaptureActivity : ComponentActivity() {
         val fileName = "capture_${System.currentTimeMillis() / 1000}_${bitLengthMillis}ms.csv"
         val file = File(getExternalFilesDir(null), fileName)
         file.printWriter().use { writer ->
-            writer.println("time_ms,x,y,z,buzz,motor")
+            writer.println("time_ms,x,y,z,buzz,motor,sound")
             for (sample in samples) {
                 val millisSinceStart = (sample.timeNanos - recordingStartNanos) / 1e6
                 writer.println("$millisSinceStart,${sample.x},${sample.y},${sample.z}," +
-                        "${sample.buzzStrength},${isMotorOn(sample.timeNanos)}")
+                        "${sample.buzzStrength},${isMotorOn(sample.timeNanos)},${sample.soundStrength}")
             }
         }
         val recordedSeconds = ((samples.lastOrNull()?.timeNanos ?: recordingStartNanos) - recordingStartNanos) / 1e9
@@ -149,14 +173,25 @@ class CaptureActivity : ComponentActivity() {
                 decodeRecording()
     }
 
-    // Decode the message and count how many arrived right
+    // What one way of listening made of the recording, and how many wrong bits it had to fix
+    private fun describe(name: String, message: ReceivedMessage?) = "$name: " +
+        if (message == null) "nothing found"
+        else "\"${message.text}\", ${if (message.isIntact) "CRC OK" else "CRC FAILED -> resend"}, ${message.fixedErrors} bits fixed"
+
+    // Decode the message (feeling and hearing together) and count how many arrived right.
+    // Also read it with each sensor alone, to see what the other one adds
     private fun decodeRecording(): String {
-        val message = Decoder(bitLengthMillis).decodeMessage(samples) ?: return "No message found."
+        val feelOnly = Decoder(bitLengthMillis, Use.FEEL).decodeMessage(samples)
+        val hearOnly = if (samples.any { it.soundStrength > 0f }) Decoder(bitLengthMillis, Use.HEAR).decodeMessage(samples) else null
+        val message = Decoder(bitLengthMillis).decodeMessage(samples)
+        val separate = describe("Felt only", feelOnly) + "\n" +
+            (if (hearOnly == null && samples.none { it.soundStrength > 0f }) "Heard only: no sound recorded" else describe("Heard only", hearOnly))
+        if (message == null) return "$separate\nNo message found."
         tries++
         if (message.isIntact && message.text == testMessage.uppercase()) correct++
-        val crcResult = if (message.isIntact) "CRC OK" else "CRC FAILED -> resend"
-        return "Received from seat ${message.from} to seat ${message.to}: \"${message.text}\"\n" +
-            "$crcResult, ${message.fixedErrors} bits fixed\nCorrect: $correct of $tries"
+        return "$separate\n" +
+            describe("Both", message) + "\n" +
+            "From seat ${message.from} to seat ${message.to}\nCorrect: $correct of $tries"
     }
 
     // stop recording when the app leaves the screen

@@ -2,6 +2,7 @@
 
 package com.example.buzzword.ui.screens
 
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,15 +36,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.buzzword.CaptureActivity
 import com.example.buzzword.ChatViewModel
 import com.example.buzzword.Phone
 
 @Composable
 fun SettingsScreen(chatViewModel: ChatViewModel, onOpenDiagnostics: () -> Unit) {
     val me by chatViewModel.me.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     Column(
         Modifier.fillMaxSize().padding(16.dp),
@@ -55,6 +59,12 @@ fun SettingsScreen(chatViewModel: ChatViewModel, onOpenDiagnostics: () -> Unit) 
             title = "Diagnostics",
             subtitle = "Live sensor graphs",
             onClick = onOpenDiagnostics,
+        )
+        SettingsRow(
+            icon = Icons.Outlined.Phone,
+            title = "Capture tool",
+            subtitle = "Test buzzing, feeling and hearing; flip, lift, face down",
+            onClick = { context.startActivity(Intent(context, CaptureActivity::class.java)) },
         )
         SettingsRow(
             icon = Icons.Outlined.Build,
