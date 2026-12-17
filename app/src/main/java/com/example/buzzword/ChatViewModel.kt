@@ -134,7 +134,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         private const val FACE_DOWN_WAIT_MS = 3_000L // after the flip, the phone must be lying face down within 3 s
 
         /** true = test on one phone / emulator. Set to false for the real two-phone demo. */
-        const val USE_SIMULATED_TABLE = true
+        const val USE_SIMULATED_TABLE = false
 
         /** Letters Person 1's Encoder can't send (they arrive as '?'), e.g. "ă". */
         fun unsupportedCharacters(text: String): List<Char> =
