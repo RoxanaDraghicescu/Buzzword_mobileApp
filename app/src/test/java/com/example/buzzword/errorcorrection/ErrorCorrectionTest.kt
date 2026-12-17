@@ -70,4 +70,46 @@ class ErrorCorrectionTest {
         val repaired = hamming.decode(received).take(data.length)
         assertFalse(crc.check(repaired))  // caught -> resend
     }
+
+    @Test
+    fun repetitionSendsEveryBitThreeTimes() {
+        assertEquals("111000111", Repetition3().encode("101"))
+    }
+
+    @Test
+    fun repetitionFixesOneWrongBitInEveryGroup() {
+        val repetition = Repetition3()
+        val data = randomBits(40)
+        val sent = repetition.encode(data)
+        // one wrong copy in every group of 3
+        val received = sent.chunked(3).joinToString("") { flip(it, random.nextInt(3)) }
+        assertEquals(data, repetition.decode(received))
+        assertEquals(40, repetition.fixedErrors)
+    }
+
+    @Test
+    fun repetitionCountsNothingWhenAllIsRight() {
+        val repetition = Repetition3()
+        val data = randomBits(40)
+        assertEquals(data, repetition.decode(repetition.encode(data)))
+        assertEquals(0, repetition.fixedErrors)
+    }
+
+    @Test
+    fun repetitionLosesWhenTwoCopiesAreWrong() {
+        // the majority is wrong, so the CRC has to catch it (and the message is sent again)
+        val repetition = Repetition3()
+        assertEquals("0", repetition.decode("100"))
+        assertEquals("0", repetition.decode("001"))
+        assertEquals("1", repetition.decode("011"))
+    }
+
+    @Test
+    fun noCorrectionChangesNothingAndFixesNothing() {
+        val none = NoCorrection()
+        val data = randomBits(40)
+        val damaged = flip(none.encode(data), 5)
+        assertEquals(damaged, none.decode(damaged))
+        assertEquals(0, none.fixedErrors)
+    }
 }

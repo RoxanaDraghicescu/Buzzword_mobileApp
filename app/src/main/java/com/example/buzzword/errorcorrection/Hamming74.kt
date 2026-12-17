@@ -3,7 +3,7 @@ package com.example.buzzword.errorcorrection
 // 4 bits -> 7 bits, fixes 1 wrong bit per block
 class Hamming74 : Corrector {
     private val interleaver = Interleaver(7)
-    var fixedErrors = 0   // repaired in last decode
+    override var fixedErrors = 0   // repaired in last decode
         private set
 
     // d1 d2 d3 d4 -> p1 p2 d1 p3 d2 d3 d4
